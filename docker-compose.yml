@@ -1,0 +1,46 @@
+# ============================================================
+# docker-compose.yml — run both containers locally for testing
+# Commands:
+#   docker-compose up --build      → build images and start
+#   docker-compose up -d           → start in background
+#   docker-compose down            → stop and remove containers
+#   docker-compose logs -f api     → stream backend logs
+#   docker-compose logs -f frontend → stream frontend logs
+# ============================================================
+
+version: "3.9"
+
+services:
+
+  # ── FastAPI Backend ────────────────────────────────────────
+  api:
+    build:
+      context: .              # build from Dockerfile in root folder
+      dockerfile: Dockerfile
+    container_name: fastapi_api
+    ports:
+      - "8000:8000"           # host:container — access at localhost:8000
+    env_file:
+      - .env                  # loads MONGODB_URI, SECRET_KEY, CORS_ORIGINS
+    restart: always           # restart automatically if container crashes
+    networks:
+      - app_network
+
+  # ── Frontend (nginx) ──────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend     # build from frontend/Dockerfile
+      dockerfile: Dockerfile
+    container_name: fastapi_frontend
+    ports:
+      - "80:80"               # access at localhost:80 (just localhost in browser)
+    depends_on:
+      - api                   # start api container first
+    restart: always
+    networks:
+      - app_network
+
+# shared network so containers can talk to each other by service name
+networks:
+  app_network:
+    driver: bridge

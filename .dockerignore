@@ -1,0 +1,14 @@
+# Exclude these from the Docker build context (keeps image small and secure)
+
+.env                  # never copy secrets into the image
+venv/                 # container installs its own packages
+__pycache__/
+*.pyc
+*.pyo
+.git/
+.gitignore
+frontend/             # frontend has its own Docker build
+Jenkinsfile
+docker-compose.yml
+start.sh
+*.md

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Login</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<div class="container mt-5" style="max-width:420px">
+  <div class="card shadow">
+    <div class="card-header bg-primary text-white text-center">
+      <h4>Login</h4>
+    </div>
+    <div class="card-body">
+      <div id="msg"></div>
+
+      <div class="mb-3">
+        <label class="form-label">Username</label>
+        <input type="text" id="username" class="form-control" placeholder="Enter username">
+      </div>
+      <div class="mb-3">
+        <label class="form-label">Password</label>
+        <input type="password" id="password" class="form-control" placeholder="Enter password">
+      </div>
+
+      <button class="btn btn-primary w-100" onclick="login()">Login</button>
+
+      <hr>
+      <div class="text-center">
+        <a href="register.html">Don't have an account? Register</a><br>
+        <a href="forgot-password.html">Forgot password?</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script>
+  const API = API_BASE;
+
+  // POST /login — sends username + password, stores JWT token in localStorage
+  async function login() {
+    const username = document.getElementById("username").value.trim();
+    const password = document.getElementById("password").value.trim();
+
+    try {
+      const res = await fetch(`${API}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+
+      const data = await res.json();
+
+      if (res.ok) {
+        // store token in localStorage — sent with every protected API call
+        localStorage.setItem("token", data.access_token);
+        showMsg("Login successful! Redirecting...", "success");
+        setTimeout(() => window.location.href = "students.html", 1000);
+      } else {
+        showMsg(data.detail || "Login failed", "danger");
+      }
+    } catch (err) {
+      showMsg("Cannot connect to API — make sure server is running", "warning");
+    }
+  }
+
+  function showMsg(text, type) {
+    document.getElementById("msg").innerHTML =
+      `<div class="alert alert-${type}">${text}</div>`;
+  }
+</script>
+</body>
+</html>

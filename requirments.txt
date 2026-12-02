@@ -1,0 +1,27 @@
+# Used to develop and build API endpoints
+fastapi
+
+# Lightweight ASGI server to run FastAPI over HTTP protocol
+uvicorn
+
+# Used to connect to MongoDB Atlas (cloud database)
+pymongo
+
+# Used to encrypt and hash passwords securely
+pwdlib[argon2]
+
+# Used to generate and verify JWT tokens for authentication
+pyJWT
+
+# Used to load environment variables and store security credentials
+python-dotenv
+
+# Used to validate and define data schemas (request/response models)
+pydantic
+
+# Production ASGI server — runs FastAPI with multiple worker processes on AWS EC2
+# Command: gunicorn main:app -w 4 -k uvicorn.workers.UvicornWorker
+gunicorn
+
+# NOTE: bson is NOT listed here — it is bundled inside pymongo automatically.
+# Installing bson separately breaks ObjectId (package conflict with pymongo's bson).
