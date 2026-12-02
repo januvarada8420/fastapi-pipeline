@@ -1,126 +1,119 @@
 // ============================================================
 // Jenkinsfile — CI/CD Pipeline
-// Flow: Git push → Jenkins builds Docker images → pushes to ECR → deploys to EC2
+// Flow: Git push → Jenkins builds Docker image → deploys on EC2
+// Secrets stored in Jenkins Credentials (never in code or .env files)
 // ============================================================
 
 pipeline {
-
-    // run on any available Jenkins agent
     agent any
 
-    // ── Environment Variables ─────────────────────────────────
+    // timestamps()              — prefix every log line with a timestamp
+    // disableConcurrentBuilds() — prevent two builds running at the same time
+    options { timestamps(); disableConcurrentBuilds() }
+
     environment {
-        AWS_REGION      = "us-east-1"                          // your AWS region
-        ECR_REGISTRY    = "123456789.dkr.ecr.us-east-1.amazonaws.com"  // your ECR URL
-        API_IMAGE       = "${ECR_REGISTRY}/fastapi-api"        // backend image name in ECR
-        FRONTEND_IMAGE  = "${ECR_REGISTRY}/fastapi-frontend"   // frontend image name in ECR
-        EC2_HOST        = "ec2-user@your-ec2-public-ip"        // your EC2 instance
-        SSH_CRED_ID     = "ec2-ssh-key"                        // Jenkins credential ID for EC2 key
-        AWS_CRED_ID     = "aws-credentials"                    // Jenkins credential ID for AWS
+        APP_CONTAINER = 'fastapi-students'      // name of the running Docker container
+        IMAGE_NAME    = 'fastapi-students'      // local Docker image name
+        APP_PORT      = '8000'                  // port exposed on EC2
     }
 
-    // ── Stages ───────────────────────────────────────────────
     stages {
 
-        // 1. Clone source code from git
-        stage("Checkout") {
+        // 1. Pull latest code from GitHub
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        // 2. Build Docker image and tag it with build number + latest
+        stage('Build Docker Image') {
             steps {
-                checkout scm   // pulls latest code from the configured git repo
+                sh '''
+                    set -eu
+                    docker build --pull -t ${IMAGE_NAME}:${BUILD_NUMBER} .
+                    docker tag  ${IMAGE_NAME}:${BUILD_NUMBER} ${IMAGE_NAME}:latest
+                '''
+                // --pull      → always pull the base image to get security patches
+                // BUILD_NUMBER → auto-incremented by Jenkins (1, 2, 3 ...)
             }
         }
 
-        // 2. Run basic checks (add pytest here when you have tests)
-        stage("Test") {
+        // 3. Syntax check — catches import errors before deploying
+        stage('Test Application Syntax') {
             steps {
-                sh """
-                    python3 -m venv venv
-                    source venv/bin/activate
-                    pip install -r requirments.txt
-                    echo "Tests passed (add pytest commands here)"
-                """
+                sh 'docker run --rm ${IMAGE_NAME}:${BUILD_NUMBER} python -m compileall -q main.py'
+                // compileall -q → compiles .py to bytecode; exits non-zero if syntax error
             }
         }
 
-        // 3. Build Docker images for backend and frontend
-        stage("Build Docker Images") {
+        // 4. Deploy the new container on EC2
+        stage('Deploy to EC2') {
             steps {
-                sh """
-                    docker build -t ${API_IMAGE}:${BUILD_NUMBER} -t ${API_IMAGE}:latest .
-                    docker build -t ${FRONTEND_IMAGE}:${BUILD_NUMBER} -t ${FRONTEND_IMAGE}:latest ./frontend
-                """
-                // BUILD_NUMBER — Jenkins auto-increments this for every build
-            }
-        }
+                // withCredentials — reads secrets from Jenkins Credentials store
+                // credentialsId must match the ID set in Jenkins → Manage Credentials
+                // variable       — the secret is injected as this environment variable
+                withCredentials([
+                    string(credentialsId: 'mongodb-uri',   variable: 'MONGODB_URI'),
+                    string(credentialsId: 'secret-key',    variable: 'SECRET_KEY'),
+                    string(credentialsId: 'cors-origins',  variable: 'CORS_ORIGINS')
+                ]) {
+                    sh '''
+                        set -eu
+                        set +x        # hide secret values from Jenkins console log
 
-        // 4. Push images to AWS ECR (Elastic Container Registry)
-        stage("Push to ECR") {
-            steps {
-                withAWS(credentials: "${AWS_CRED_ID}", region: "${AWS_REGION}") {
-                    sh """
-                        // authenticate Docker to ECR
-                        aws ecr get-login-password --region ${AWS_REGION} | \
-                            docker login --username AWS --password-stdin ${ECR_REGISTRY}
+                        # umask 077 → new files are readable only by owner (protects .deploy.env)
+                        umask 077
 
-                        // push both images with build number tag and latest tag
-                        docker push ${API_IMAGE}:${BUILD_NUMBER}
-                        docker push ${API_IMAGE}:latest
-                        docker push ${FRONTEND_IMAGE}:${BUILD_NUMBER}
-                        docker push ${FRONTEND_IMAGE}:latest
-                    """
-                }
-            }
-        }
+                        # write secrets to a temp env file (deleted in post section)
+                        printf 'MONGODB_URI=%s\\nSECRET_KEY=%s\\nCORS_ORIGINS=%s\\n' \
+                            "$MONGODB_URI" "$SECRET_KEY" "$CORS_ORIGINS" > .deploy.env
 
-        // 5. SSH into EC2 and deploy the new containers
-        stage("Deploy to EC2") {
-            steps {
-                sshagent(credentials: ["${SSH_CRED_ID}"]) {
-                    sh """
-                        ssh -o StrictHostKeyChecking=no ${EC2_HOST} '
+                        # stop and remove old container (|| true = dont fail if not running)
+                        docker rm -f "$APP_CONTAINER" >/dev/null 2>&1 || true
 
-                            // authenticate EC2 Docker with ECR
-                            aws ecr get-login-password --region ${AWS_REGION} | \
-                                docker login --username AWS --password-stdin ${ECR_REGISTRY}
+                        # start new container with the fresh image
+                        docker run -d \
+                            --name "$APP_CONTAINER" \
+                            --restart unless-stopped \
+                            --env-file .deploy.env \
+                            -p "${APP_PORT}:8000" \
+                            "${IMAGE_NAME}:${BUILD_NUMBER}"
 
-                            // pull the latest images from ECR
-                            docker pull ${API_IMAGE}:latest
-                            docker pull ${FRONTEND_IMAGE}:latest
+                        # readiness check — poll GET / up to 20 times (60 seconds total)
+                        READY=0
+                        for attempt in $(seq 1 20); do
+                            if curl --fail --silent http://127.0.0.1:${APP_PORT}/ >/dev/null; then
+                                READY=1; break
+                            fi
+                            sleep 3
+                        done
 
-                            // stop and remove old containers
-                            docker stop fastapi_api fastapi_frontend || true
-                            docker rm   fastapi_api fastapi_frontend || true
+                        # if still not ready → print logs, tear down, fail the build
+                        if [ "$READY" -ne 1 ]; then
+                            echo "Readiness check failed after 60 seconds."
+                            docker logs "$APP_CONTAINER" || true
+                            docker rm -f "$APP_CONTAINER" || true
+                            exit 1
+                        fi
 
-                            // start new containers with the updated images
-                            docker run -d --name fastapi_api \
-                                --env-file /home/ec2-user/.env \
-                                -p 8000:8000 \
-                                --restart always \
-                                ${API_IMAGE}:latest
-
-                            docker run -d --name fastapi_frontend \
-                                -p 80:80 \
-                                --restart always \
-                                ${FRONTEND_IMAGE}:latest
-
-                            echo "Deployment complete!"
-                        '
-                    """
+                        echo "Deployment successful — container is running on port ${APP_PORT}"
+                    '''
                 }
             }
         }
     }
 
-    // ── Post Actions ─────────────────────────────────────────
+    // ── Post Actions — always run regardless of success or failure ──
     post {
+        always {
+            // delete the temp env file so secrets are never left on disk
+            sh 'rm -f .deploy.env || true'
+        }
         success {
-            echo "Pipeline succeeded — build #${BUILD_NUMBER} deployed to EC2"
+            echo "Build #${BUILD_NUMBER} deployed successfully"
         }
         failure {
-            echo "Pipeline FAILED at stage: ${STAGE_NAME} — check logs above"
-        }
-        always {
-            // remove local Docker images to keep Jenkins disk clean
-            sh "docker rmi ${API_IMAGE}:${BUILD_NUMBER} ${FRONTEND_IMAGE}:${BUILD_NUMBER} || true"
+            echo "Build #${BUILD_NUMBER} FAILED — check logs above"
+            // optional: add email/Slack notification here
         }
     }
 }
