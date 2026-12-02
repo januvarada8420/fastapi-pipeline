@@ -5,3 +5,6 @@ __pycache__/
 *.pyc
 *.pyo
 .DS_Store
+fastapi_cheatsheet.py
+Notes for deployment
+connectiontest.py
