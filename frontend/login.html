@@ -39,13 +39,13 @@
 <script>
   const API = API_BASE;
 
-  // POST /login — sends username + password, stores JWT token in localStorage
+  // POST /auth/login — sends username + password, stores JWT token in localStorage
   async function login() {
     const username = document.getElementById("username").value.trim();
     const password = document.getElementById("password").value.trim();
 
     try {
-      const res = await fetch(`${API}/login`, {
+      const res = await fetch(`${API}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password })

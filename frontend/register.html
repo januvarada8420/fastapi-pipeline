@@ -42,14 +42,14 @@
 <script>
   const API = API_BASE;
 
-  // POST /register — sends username, email, password to create a new user
+  // POST /auth/register — sends username, email, password to create a new user
   async function register() {
     const username = document.getElementById("username").value.trim();
     const email    = document.getElementById("email").value.trim();
     const password = document.getElementById("password").value.trim();
 
     try {
-      const res = await fetch(`${API}/register`, {
+      const res = await fetch(`${API}/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, email, password })
